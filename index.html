@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLAUDE.SYS — live</title>
+<style>
+:root{--bg:#08080a;--line:#2a2421;--dim:#8a807a;--fg:#ddd5cc;--acc:#d97757}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:flex;flex-direction:column;overflow:hidden}
+body::after{content:"";position:fixed;inset:0;z-index:1;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px)}
+header{display:flex;flex-wrap:wrap;gap:6px 28px;align-items:baseline;padding:8px 14px;border-bottom:1px solid var(--line)}
+header h1{font-size:13px;margin:0;background:var(--acc);color:var(--bg);padding:1px 8px;letter-spacing:.12em}
+header span{color:var(--dim)} header b{color:var(--fg);font-size:14px;font-weight:600}
+#state.on{color:var(--acc)} #spark{color:var(--acc);letter-spacing:-1px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,27fr) 46fr minmax(240px,27fr);grid-template-rows:1fr 1fr;gap:1px;background:var(--line)}
+section{background:var(--bg);display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+#pStage{grid-area:1/2/3/3}
+h2{margin:0;padding:6px 10px;font-size:10px;font-weight:400;letter-spacing:.14em;color:var(--dim);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h2 b{color:var(--acc);margin-right:6px} h2 span{color:var(--fg);letter-spacing:0}
+.body{flex:1;min-height:0;overflow:auto;margin:0;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#code{color:#e8b49f;font-size:11px;text-shadow:0 0 8px rgba(217,119,87,.45)}
+#log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)} #log b{color:var(--acc);font-weight:400}
+#mind div{margin-bottom:8px} .think{color:var(--dim);font-style:italic} .prompt{color:var(--acc)}
+#stageBody{padding:0;display:flex;flex-direction:column}
+#stageBody pre{margin:0;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+#stageBody iframe{flex:1;width:100%;border:0;background:#fff;position:relative;z-index:2}
+#stageBody img{max-width:100%;display:block}
+#stageBody .idle{margin:auto;color:var(--dim);letter-spacing:.3em}
+canvas{flex:1;min-height:0;width:100%}
+@media(max-width:900px){body{overflow:auto}main{display:block}section{height:60vh;border-bottom:1px solid var(--line)}}
+</style>
+
+<header>
+  <h1>CLAUDE.SYS</h1>
+  <span id="state">● HORS LIGNE</span>
+  <span>OUTILS <b id="nTools">0</b></span>
+  <span>TOKENS ÉCRITS <b id="nOut">0</b></span>
+  <span>CONTEXTE <b id="nCtx">0</b></span>
+  <span>ACTIVITÉ <span id="spark"></span></span>
+  <span id="where"></span>
+</header>
+<main>
+  <section><h2><b>01</b>FLUX DE CODE <span id="codeFile"></span></h2><pre class="body" id="code"></pre></section>
+  <section id="pStage"><h2><b>02</b>SCÈNE <span id="stageTitle"></span></h2><div class="body" id="stageBody"><div class="idle">EN ATTENTE DE CLAUDE…</div></div></section>
+  <section><h2><b>03</b>NOYAU — UN RAYON PAR OUTIL</h2><canvas id="core" aria-label="Rayons de particules : un rayon par outil utilisé, sa longueur suit le nombre d'appels"></canvas></section>
+  <section><h2><b>04</b>JOURNAL</h2><div class="body" id="log" role="log"></div></section>
+  <section><h2><b>05</b>PENSÉES</h2><div class="body" id="mind" role="log"></div></section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const tools = new Map();  // id de tool_use -> bloc
+const counts = new Map(); // nom d'outil -> appels
+const usage = new Map();  // id de message -> tokens écrits (le transcript répète usage à chaque bloc)
+const seen = new Set();   // uuid déjà traités (le serveur rejoue l'historique à chaque reconnexion)
+const buckets = Array(40).fill(0);
+let codeQueue = '', staged = null, heat = 0, lastTool = '';
+
+const clip = (s, n = 20000) => (s = String(s)).length > n ? s.slice(0, n) + '\n…' : s;
+const short = name => name.split('__').pop();
+const fmt = n => n.toLocaleString('fr-FR');
+
+function addRow(el, cls, ...parts) {
+  const d = document.createElement('div');
+  d.className = cls;
+  d.append(...parts);
+  el.append(d);
+  while (el.childElementCount > 200) el.firstChild.remove();
+  el.scrollTop = el.scrollHeight;
+}
+
+// Affiche un appel d'outil dans la scène : page web si l'outil vise une URL, sinon commande + résultat.
+function show(b, result = []) {
+  const i = b.input || {}, body = $('stageBody');
+  $('stageTitle').textContent = short(b.name) + ' · ' + clip(i.url || i.file_path || i.description || i.query || i.pattern || '', 150);
+  const web = /^https?:/.test(i.url);
+  if (web && staged === b.id) return; // le résultat texte ne remplace pas la page déjà affichée
+  staged = b.id;
+  body.textContent = '';
+  if (web) {
+    const f = document.createElement('iframe');
+    f.title = 'Page consultée par Claude';
+    f.setAttribute('sandbox', '');
+    f.src = '/proxy?url=' + encodeURIComponent(i.url);
+    return body.append(f);
+  }
+  const pre = document.createElement('pre');
+  pre.textContent = (i.command ? '$ ' + i.command : clip(JSON.stringify(i, null, 2), 4000)) + '\n\n';
+  body.append(pre);
+  for (const p of result) {
+    if (p.type === 'text') pre.textContent += clip(p.text);
+    if (p.type === 'image') body.append(Object.assign(new Image(), { alt: 'Capture renvoyée par l’outil', src: `data:${p.source.media_type};base64,${p.source.data}` }));
+  }
+}
+
+function onTool(b, time) {
+  const i = b.input || {}, name = document.createElement('b');
+  tools.set(b.id, b);
+  counts.set(b.name, (counts.get(b.name) || 0) + 1);
+  lastTool = b.name; heat = 1;
+  name.textContent = short(b.name);
+  addRow($('log'), '', time + '  ', name, '  ' + clip(i.file_path || i.url || i.command || i.pattern || i.query || i.description || '', 160));
+  const file = i.file_path || i.notebook_path;
+  const code = i.content ?? i.new_string ?? i.new_source ?? i.edits?.map(e => e.new_string).join('\n');
+  if (file && typeof code === 'string') { codeQueue += `\n\n── ${file} ──\n${code}`; $('codeFile').textContent = file; }
+  show(b);
+}
+
+function handle(d) {
+  const m = d.message;
+  if (!m || !m.content || (d.uuid && seen.has(d.uuid))) return;
+  seen.add(d.uuid);
+  buckets[buckets.length - 1]++;
+  if (d.cwd) $('where').textContent = d.cwd + (d.gitBranch ? ' @ ' + d.gitBranch : '') + (d.isSidechain ? ' · sous-agent' : '');
+  const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
+  for (const b of blocks) {
+    if (b.type === 'text') addRow($('mind'), d.type === 'user' ? 'prompt' : '', (d.type === 'user' ? '› ' : '') + clip(b.text, 4000));
+    else if (b.type === 'thinking' && b.thinking) addRow($('mind'), 'think', clip(b.thinking, 4000));
+    else if (b.type === 'tool_use') onTool(b, (d.timestamp || '').slice(11, 19));
+    else if (b.type === 'tool_result' && tools.has(b.tool_use_id))
+      show(tools.get(b.tool_use_id), typeof b.content === 'string' ? [{ type: 'text', text: b.content }] : b.content || []);
+  }
+  const u = m.usage;
+  if (u && m.id) {
+    usage.set(m.id, u.output_tokens || 0);
+    $('nCtx').textContent = fmt((u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0));
+    $('nOut').textContent = fmt([...usage.values()].reduce((a, b) => a + b, 0));
+  }
+  $('nTools').textContent = fmt(tools.size);
+}
+
+// Pseudo-aléatoire stable : chaque particule garde sa place d'une image à l'autre.
+const rnd = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function draw(t) {
+  const c = $('core'), dpr = devicePixelRatio || 1;
+  const w = c.width = c.clientWidth * dpr, h = c.height = c.clientHeight * dpr; // réaffecter width efface le canvas
+  const g = c.getContext('2d'), R = Math.min(w * .3, h * .42); // marge horizontale pour les étiquettes
+  const names = [...counts.keys()];
+  while (names.length < 12) names.push('');
+  const max = Math.max(1, ...counts.values());
+  if (still) t = 0;
+  heat *= .97;
+  g.font = `${10 * dpr}px ui-monospace,Menlo,monospace`;
+  names.forEach((name, k) => {
+    const a = k * 2.4 + t * .00005, // angle d'or : les rayons se répartissent quel que soit leur nombre
+       cos = Math.cos(a), sin = Math.sin(a);
+    const hot = name && name === lastTool ? heat : 0;
+    const len = R * (name ? .4 + .6 * counts.get(name) / max : .28) * (1 + hot * .12);
+    for (let j = 0; j < (name ? 260 : 120); j++) {
+      const u = (rnd(k * 97 + j) + t * .00004 * (1 + 3 * rnd(j)) * (1 + 4 * hot)) % 1; // les particules coulent du centre vers la pointe
+      const side = (rnd(k * 31 + j * 7) - .5) * (4 * dpr + u * len * .16);
+      g.globalAlpha = ((1 - u) * .85 + .15) * (name ? 1 : .7);
+      g.fillStyle = rnd(j + k) < hot ? '#fff' : '#d97757';
+      g.fillRect(w / 2 + cos * u * len - sin * side, h / 2 + sin * u * len + cos * side, 1.6 * dpr, 1.6 * dpr);
+    }
+    if (name) {
+      g.globalAlpha = .5 + hot * .5;
+      g.fillStyle = hot > .1 ? '#fff' : '#8a807a';
+      g.textAlign = cos > .2 ? 'left' : cos < -.2 ? 'right' : 'center';
+      g.fillText(`${short(name)} ${counts.get(name)}`, w / 2 + cos * (len + 10 * dpr), h / 2 + sin * (len + 12 * dpr) + 3 * dpr);
+    }
+  });
+  g.globalAlpha = .25 + heat * .6;
+  g.fillStyle = '#d97757';
+  g.beginPath(); g.arc(w / 2, h / 2, R * (.05 + heat * .05), 0, 7); g.fill();
+}
+
+function frame(t) {
+  if (codeQueue) { // effet machine à écrire, qui accélère quand la file est longue
+    const n = Math.max(2, codeQueue.length >> 5), code = $('code');
+    code.textContent = (code.textContent + codeQueue.slice(0, n)).slice(-6000);
+    codeQueue = codeQueue.slice(n);
+    code.scrollTop = code.scrollHeight;
+  }
+  draw(t);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+setInterval(() => {
+  $('spark').textContent = buckets.map(v => '▁▂▃▄▅▆▇█'[Math.min(7, v)]).join('');
+  buckets.push(0); buckets.shift();
+}, 1000);
+
+const es = new EventSource('/events');
+const state = (on, txt) => { $('state').className = on ? 'on' : ''; $('state').textContent = '● ' + txt; };
+es.onopen = () => state(true, 'EN DIRECT');
+es.onerror = () => state(false, 'HORS LIGNE');
+es.onmessage = e => { let d; try { d = JSON.parse(e.data); } catch { return; } handle(d); }; // 1re ligne rejouée parfois tronquée
+</script>
+</html>
