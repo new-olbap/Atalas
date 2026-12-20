@@ -20,6 +20,13 @@ L'écran se réorganise tout seul selon ce que fait Claude :
 
 Sous 900 px de large, tout s'empile ; le bouton ⇄ alterne pensées et journal.
 
+### Parler à Claude depuis la page
+
+La barre en bas de l'écran envoie ton message à Claude Code (`claude -p`) : il prolonge la session affichée, ou en démarre une dans le dossier où tourne `server.js` s'il n'y en a aucune.
+
+- Depuis la page, Claude ne peut pas te demander d'autorisation. Par défaut il peut modifier les fichiers du projet, mais les commandes non autorisées dans tes réglages Claude Code sont refusées. Autre mode : `PERMISSION_MODE=auto node server.js` (PowerShell : `$env:PERMISSION_MODE="auto"; node server.js`).
+- N'écris pas à la même session depuis la page et depuis le terminal en même temps.
+
 ```bash
 node server.js
 ```

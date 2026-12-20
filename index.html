@@ -41,6 +41,9 @@ h2 b{color:var(--acc);margin-right:6px} h2 span{color:var(--fg);letter-spacing:0
 #stageBody img{max-width:100%;display:block}
 #stageBody .idle{margin:auto;color:var(--dim);letter-spacing:.3em}
 canvas{flex:1;min-height:0;width:100%}
+#say{display:flex;border-top:1px solid var(--line);position:relative;z-index:2}
+#say label{padding:9px 10px;color:var(--acc)} #say input{flex:1;min-width:0;background:none;border:0;color:var(--fg);font:inherit;font-size:13px}
+#say button{background:var(--acc);color:var(--bg);border:0;padding:0 16px;font:inherit;letter-spacing:.12em;cursor:pointer}
 /* Fenêtre étroite : tout s'empile, pensées et journal partagent le panneau du bas */
 @media(max-width:900px){
   main{grid-template-columns:1fr;grid-template-rows:90px minmax(0,1fr) 110px 150px}
@@ -69,6 +72,7 @@ canvas{flex:1;min-height:0;width:100%}
   <section id="pMind"><h2><b>05</b>PENSÉES <button class="swap" aria-label="Afficher le journal">⇄</button></h2><div class="body" id="mind" role="log"></div></section>
   <section id="pVerdict"><h2><b>06</b>VERDICT</h2><div class="body" id="verdict">—</div></section>
 </main>
+<form id="say"><label for="msg">›</label><input id="msg" aria-label="Message à Claude" placeholder="Parle à Claude…" autocomplete="off"><button>ENVOYER</button></form>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -243,6 +247,14 @@ setInterval(() => {
 }, 1000);
 
 for (const b of document.querySelectorAll('.swap')) b.onclick = () => $('main').classList.toggle('showLog');
+
+$('say').onsubmit = async e => {
+  e.preventDefault();
+  const text = $('msg').value;
+  $('msg').value = '';
+  const r = await fetch('/say', { method: 'POST', body: text }).catch(err => ({ ok: false, text: () => err.message }));
+  if (!r.ok) addRow($('mind'), 'prompt', '⚠ ' + await r.text());
+};
 
 const es = new EventSource('/events');
 const state = (on, txt) => { $('state').className = on ? 'on' : ''; $('state').textContent = '● ' + txt; };

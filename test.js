@@ -13,3 +13,19 @@ test('drain émet seulement les lignes complètes, même coupées au milieu d’
   drain(file, l => out.push(l)); // rien de nouveau
   assert.deepStrictEqual(out, ['a', 'béc']);
 });
+
+test('/say refuse les autres sites et passe le message à claude par stdin', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-sys-')), port = 4791, url = `http://localhost:${port}/say`;
+  fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh\necho "$@" > "${dir}/args"\ncat > "${dir}/stdin"\n`, { mode: 0o755 }); // faux claude
+  const srv = spawn(process.execPath, [path.join(__dirname, 'server.js'), dir], { env: { ...process.env, PORT: port, PATH: dir + ':' + process.env.PATH } });
+  try {
+    await new Promise(ok => srv.stdout.once('data', ok));
+    assert.strictEqual((await fetch(url, { method: 'POST', body: 'x', headers: { origin: 'http://evil.example' } })).status, 403);
+    assert.strictEqual((await fetch(url, { method: 'POST', body: 'x' })).status, 403); // sans Origin
+    assert.strictEqual((await fetch(url, { method: 'POST', body: 'salut "; rm -rf /', headers: { origin: `http://localhost:${port}` } })).status, 202);
+    await new Promise(ok => setTimeout(ok, 300));
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'stdin'), 'utf8'), 'salut "; rm -rf /');
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'args'), 'utf8').trim(), '-p --permission-mode acceptEdits');
+  } finally { srv.kill(); }
+});
