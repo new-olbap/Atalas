@@ -24,21 +24,26 @@ function say(text, res) {
   const reply = (code, msg) => res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }).end(msg);
   if (!text.trim()) return reply(400, 'Message vide');
   if (busy) return reply(409, 'Claude répond encore au message précédent');
-  const args = ['-p', '--permission-mode', MODE];
-  if (/^[0-9a-f-]{36}$/.test(last.sessionId)) args.push('--resume', last.sessionId);
-  // Le message passe par stdin, jamais par la ligne de commande : Windows a besoin d'un shell pour lancer claude.cmd.
-  const child = spawn('claude', args, { cwd: last.cwd || process.cwd(), shell: process.platform === 'win32', windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
-  let err = '';
   busy = true;
-  const done = code => { // 'error' et 'close' peuvent arriver tous les deux
-    if (!busy) return;
-    busy = false;
-    if (code) emit(JSON.stringify({ type: 'assistant', uuid: 'dash-' + Date.now(), message: { content: [{ type: 'text', text: `⚠ Claude n'a pas pu répondre (${code}) ${err}` }] } }));
+  const run = id => {
+    const args = ['-p', '--permission-mode', MODE, ...(id ? ['--resume', id] : [])];
+    // Le message passe par stdin, jamais par la ligne de commande : Windows a besoin d'un shell pour lancer claude.cmd.
+    const child = spawn('claude', args, { cwd: last.cwd || process.cwd(), shell: process.platform === 'win32', windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    let err = '', over = false;
+    const done = code => { // 'error' et 'close' peuvent arriver tous les deux
+      if (over) return;
+      over = true;
+      // Une session qui ne contient que des /commandes ne se reprend pas : on en ouvre une neuve.
+      if (id && /No conversation found/.test(err)) return run();
+      busy = false;
+      if (code) emit(JSON.stringify({ type: 'assistant', uuid: 'dash-' + Date.now(), message: { content: [{ type: 'text', text: `⚠ Claude n'a pas pu répondre (${code}) ${err}` }] } }));
+    };
+    child.stderr.on('data', c => err = (err + c).slice(-2000));
+    child.on('error', e => done(e.message)).on('close', done);
+    child.stdin.on('error', () => {});
+    child.stdin.end(text);
   };
-  child.stderr.on('data', c => err = (err + c).slice(-2000));
-  child.on('error', e => done(e.message)).on('close', done);
-  child.stdin.on('error', () => {});
-  child.stdin.end(text);
+  run(/^[0-9a-f-]{36}$/.test(last.sessionId) && last.sessionId);
   reply(202, '');
 }
 

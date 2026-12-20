@@ -158,9 +158,11 @@ function handle(d) {
   seen.add(d.uuid);
   buckets[buckets.length - 1]++;
   idle();
+  $('msg').placeholder = 'Parle à Claude…';
   if (d.cwd) $('where').textContent = d.cwd + (d.gitBranch ? ' @ ' + d.gitBranch : '') + (d.isSidechain ? ' · sous-agent' : '');
   const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
   for (const b of blocks) {
+    if (b.type === 'text' && d.type === 'user' && (d.isMeta || /^<(local-command|command-|system-reminder)/.test(b.text))) continue; // bruit interne de Claude Code
     if (b.type === 'text') addRow($('mind'), d.type === 'user' ? 'prompt' : '', (d.type === 'user' ? '› ' : '') + clip(b.text, 4000));
     else if (b.type === 'thinking' && b.thinking) addRow($('mind'), 'think', clip(b.thinking, 4000));
     else if (b.type === 'tool_use') onTool(b, d);
@@ -254,6 +256,7 @@ $('say').onsubmit = async e => {
   $('msg').value = '';
   const r = await fetch('/say', { method: 'POST', body: text }).catch(err => ({ ok: false, text: () => err.message }));
   if (!r.ok) addRow($('mind'), 'prompt', '⚠ ' + await r.text());
+  else $('msg').placeholder = 'Message envoyé, Claude démarre…';
 };
 
 const es = new EventSource('/events');
