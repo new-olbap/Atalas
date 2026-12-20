@@ -9,6 +9,17 @@ Un écran de contrôle qui montre en direct ce que fait Claude Code sur ta machi
 - **Noyau** : une étoile de particules, un rayon par outil, qui s'allume à chaque appel.
 - **Journal** et **Pensées** : chaque appel d'outil horodaté, tes messages, ses réponses et son raisonnement.
 
+L'écran se réorganise tout seul selon ce que fait Claude :
+
+| Mode | Déclencheur | Écran principal |
+|---|---|---|
+| WEB | il ouvre une page ou lance une recherche | la page web |
+| CODE | il écrit ou modifie un fichier | le code, ancien texte barré et nouveau surligné |
+| TERMINAL | il lance une commande ou un autre outil | la commande, sa sortie et un verdict (réussite, durée) |
+| RÉFLEXION | aucun outil depuis 3 s | l'étoile de particules et ses pensées |
+
+Sous 900 px de large, tout s'empile ; le bouton ⇄ alterne pensées et journal.
+
 ```bash
 node server.js
 ```

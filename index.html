@@ -13,9 +13,22 @@ header{display:flex;flex-wrap:wrap;gap:6px 28px;align-items:baseline;padding:8px
 header h1{font-size:13px;margin:0;background:var(--acc);color:var(--bg);padding:1px 8px;letter-spacing:.12em}
 header span{color:var(--dim)} header b{color:var(--fg);font-size:14px;font-weight:600}
 #state.on{color:var(--acc)} #spark{color:var(--acc);letter-spacing:-1px}
-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,27fr) 46fr minmax(240px,27fr);grid-template-rows:1fr 1fr;gap:1px;background:var(--line)}
+main{flex:1;min-height:0;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));gap:1px;background:var(--line)}
 section{background:var(--bg);display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
-#pStage{grid-area:1/2/3/3}
+/* Une disposition par activité — grid-area : ligne début / colonne début / ligne fin / colonne fin */
+#pVerdict{display:none}
+#pStage{z-index:2} /* au-dessus des scanlines : une page web blanche rayée est illisible */
+[data-mode=web] #pCode{grid-area:1/1/3/4} [data-mode=web] #pLog{grid-area:3/1/5/4} [data-mode=web] #pCore{grid-area:5/1/7/4} [data-mode=web] #pStage{grid-area:1/4/6/13} [data-mode=web] #pMind{grid-area:6/4/7/13}
+[data-mode=code] #pCode{grid-area:1/1/7/8} [data-mode=code] #pStage{grid-area:1/8/3/13} [data-mode=code] #pMind{grid-area:3/8/5/13} [data-mode=code] #pLog{grid-area:5/8/7/11} [data-mode=code] #pCore{grid-area:5/11/7/13}
+[data-mode=term] #pCode{grid-area:1/1/3/4} [data-mode=term] #pCore{grid-area:3/1/5/4} [data-mode=term] #pLog{grid-area:5/1/7/4} [data-mode=term] #pStage{grid-area:1/4/5/13} [data-mode=term] #pMind{grid-area:5/4/7/9} [data-mode=term] #pVerdict{grid-area:5/9/7/13;display:flex}
+[data-mode=think] #pCode{grid-area:1/1/3/4} [data-mode=think] #pLog{grid-area:3/1/7/4} [data-mode=think] #pCore{grid-area:1/4/7/10} [data-mode=think] #pMind{grid-area:1/10/7/13} [data-mode=think] #pStage{display:none}
+/* Les noms permettent au navigateur d'animer le déplacement des panneaux (View Transitions) */
+#pCode{view-transition-name:code} #pStage{view-transition-name:stage} #pCore{view-transition-name:core} #pLog{view-transition-name:log} #pMind{view-transition-name:mind} #pVerdict{view-transition-name:verdict}
+[data-mode=code] #code{font-size:13px}
+#code .file{display:block;margin:10px 0 4px;padding:0 6px;color:var(--bg);background:var(--acc);text-shadow:none}
+#code .del{color:var(--dim);text-decoration:line-through;text-shadow:none} #code .add{background:rgba(217,119,87,.14)}
+#verdict{font-size:20px;color:var(--acc)} #verdict.ko{color:#fff}
+.swap{display:none;float:right;background:none;border:1px solid var(--line);color:var(--fg);font:inherit;cursor:pointer}
 h2{margin:0;padding:6px 10px;font-size:10px;font-weight:400;letter-spacing:.14em;color:var(--dim);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 h2 b{color:var(--acc);margin-right:6px} h2 span{color:var(--fg);letter-spacing:0}
 .body{flex:1;min-height:0;overflow:auto;margin:0;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
@@ -28,7 +41,14 @@ h2 b{color:var(--acc);margin-right:6px} h2 span{color:var(--fg);letter-spacing:0
 #stageBody img{max-width:100%;display:block}
 #stageBody .idle{margin:auto;color:var(--dim);letter-spacing:.3em}
 canvas{flex:1;min-height:0;width:100%}
-@media(max-width:900px){body{overflow:auto}main{display:block}section{height:60vh;border-bottom:1px solid var(--line)}}
+/* Fenêtre étroite : tout s'empile, pensées et journal partagent le panneau du bas */
+@media(max-width:900px){
+  main{grid-template-columns:1fr;grid-template-rows:90px minmax(0,1fr) 110px 150px}
+  main section{grid-area:auto!important}
+  #pCore{order:1} #pStage{order:2;display:flex!important} #pCode{order:3} #pMind,#pLog{order:4} #pVerdict{display:none!important}
+  main:not(.showLog) #pLog,main.showLog #pMind,#pCore h2{display:none}
+  .swap{display:inline}
+}
 </style>
 
 <header>
@@ -38,14 +58,16 @@ canvas{flex:1;min-height:0;width:100%}
   <span>TOKENS ÉCRITS <b id="nOut">0</b></span>
   <span>CONTEXTE <b id="nCtx">0</b></span>
   <span>ACTIVITÉ <span id="spark"></span></span>
+  <span>MODE <b id="mode">RÉFLEXION</b></span>
   <span id="where"></span>
 </header>
-<main>
-  <section><h2><b>01</b>FLUX DE CODE <span id="codeFile"></span></h2><pre class="body" id="code"></pre></section>
+<main id="main" data-mode="think">
+  <section id="pCode"><h2><b>01</b>FLUX DE CODE <span id="codeFile"></span></h2><pre class="body" id="code"></pre></section>
   <section id="pStage"><h2><b>02</b>SCÈNE <span id="stageTitle"></span></h2><div class="body" id="stageBody"><div class="idle">EN ATTENTE DE CLAUDE…</div></div></section>
-  <section><h2><b>03</b>NOYAU — UN RAYON PAR OUTIL</h2><canvas id="core" aria-label="Rayons de particules : un rayon par outil utilisé, sa longueur suit le nombre d'appels"></canvas></section>
-  <section><h2><b>04</b>JOURNAL</h2><div class="body" id="log" role="log"></div></section>
-  <section><h2><b>05</b>PENSÉES</h2><div class="body" id="mind" role="log"></div></section>
+  <section id="pCore"><h2><b>03</b>NOYAU — UN RAYON PAR OUTIL</h2><canvas id="core" aria-label="Rayons de particules : un rayon par outil utilisé, sa longueur suit le nombre d'appels"></canvas></section>
+  <section id="pLog"><h2><b>04</b>JOURNAL <button class="swap" aria-label="Afficher les pensées">⇄</button></h2><div class="body" id="log" role="log"></div></section>
+  <section id="pMind"><h2><b>05</b>PENSÉES <button class="swap" aria-label="Afficher le journal">⇄</button></h2><div class="body" id="mind" role="log"></div></section>
+  <section id="pVerdict"><h2><b>06</b>VERDICT</h2><div class="body" id="verdict">—</div></section>
 </main>
 
 <script>
@@ -55,7 +77,13 @@ const counts = new Map(); // nom d'outil -> appels
 const usage = new Map();  // id de message -> tokens écrits (le transcript répète usage à chaque bloc)
 const seen = new Set();   // uuid déjà traités (le serveur rejoue l'historique à chaque reconnexion)
 const buckets = Array(40).fill(0);
-let codeQueue = '', staged = null, heat = 0, lastTool = '';
+const codeQueue = [];    // blocs à taper : { cls, text }
+const MODES = { web: 'WEB', code: 'CODE', term: 'TERMINAL', think: 'RÉFLEXION' };
+let staged = null, heat = 0, lastTool = '', want = 'think', shown = 'think', thinkTimer;
+
+const setMode = m => { clearTimeout(thinkTimer); want = m; };
+// Sans appel d'outil pendant 3 s, Claude réfléchit ou répond : le noyau passe au centre.
+const idle = () => { clearTimeout(thinkTimer); thinkTimer = setTimeout(() => want = 'think', 3000); };
 
 const clip = (s, n = 20000) => (s = String(s)).length > n ? s.slice(0, n) + '\n…' : s;
 const short = name => name.split('__').pop();
@@ -73,7 +101,7 @@ function addRow(el, cls, ...parts) {
 // Affiche un appel d'outil dans la scène : page web si l'outil vise une URL, sinon commande + résultat.
 function show(b, result = []) {
   const i = b.input || {}, body = $('stageBody');
-  $('stageTitle').textContent = short(b.name) + ' · ' + clip(i.url || i.file_path || i.description || i.query || i.pattern || '', 150);
+  $('stageTitle').textContent = [short(b.name), clip(i.url || i.file_path || i.description || i.query || i.pattern || '', 150)].filter(Boolean).join(' · ');
   const web = /^https?:/.test(i.url);
   if (web && staged === b.id) return; // le résultat texte ne remplace pas la page déjà affichée
   staged = b.id;
@@ -94,16 +122,29 @@ function show(b, result = []) {
   }
 }
 
-function onTool(b, time) {
+function onTool(b, d) {
   const i = b.input || {}, name = document.createElement('b');
+  b.at = Date.parse(d.timestamp);
   tools.set(b.id, b);
   counts.set(b.name, (counts.get(b.name) || 0) + 1);
   lastTool = b.name; heat = 1;
   name.textContent = short(b.name);
-  addRow($('log'), '', time + '  ', name, '  ' + clip(i.file_path || i.url || i.command || i.pattern || i.query || i.description || '', 160));
+  addRow($('log'), '', (d.timestamp || '').slice(11, 19) + '  ', name, '  ' + clip(i.file_path || i.url || i.command || i.pattern || i.query || i.description || '', 160));
   const file = i.file_path || i.notebook_path;
-  const code = i.content ?? i.new_string ?? i.new_source ?? i.edits?.map(e => e.new_string).join('\n');
-  if (file && typeof code === 'string') { codeQueue += `\n\n── ${file} ──\n${code}`; $('codeFile').textContent = file; }
+  // Edit : l'ancien texte barré puis le nouveau surligné. Write : tout le fichier est nouveau, donc surligné.
+  const edits = i.edits || [{ old_string: i.old_string, new_string: i.content ?? i.new_string ?? i.new_source }];
+  const writes = !!file && edits.some(e => typeof e.new_string === 'string');
+  if (writes) {
+    codeQueue.push({ cls: 'file', text: file });
+    for (const e of edits) {
+      if (e.old_string) codeQueue.push({ cls: 'del', text: e.old_string + '\n' });
+      if (typeof e.new_string === 'string') codeQueue.push({ cls: 'add', text: e.new_string + '\n' });
+    }
+    $('codeFile').textContent = file;
+  }
+  $('verdict').className = 'body';
+  $('verdict').textContent = '… EN COURS\n' + short(b.name);
+  setMode(writes ? 'code' : i.url || /web|browser|chrome|firecrawl/i.test(b.name) ? 'web' : 'term');
   show(b);
 }
 
@@ -112,14 +153,19 @@ function handle(d) {
   if (!m || !m.content || (d.uuid && seen.has(d.uuid))) return;
   seen.add(d.uuid);
   buckets[buckets.length - 1]++;
+  idle();
   if (d.cwd) $('where').textContent = d.cwd + (d.gitBranch ? ' @ ' + d.gitBranch : '') + (d.isSidechain ? ' · sous-agent' : '');
   const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
   for (const b of blocks) {
     if (b.type === 'text') addRow($('mind'), d.type === 'user' ? 'prompt' : '', (d.type === 'user' ? '› ' : '') + clip(b.text, 4000));
     else if (b.type === 'thinking' && b.thinking) addRow($('mind'), 'think', clip(b.thinking, 4000));
-    else if (b.type === 'tool_use') onTool(b, (d.timestamp || '').slice(11, 19));
-    else if (b.type === 'tool_result' && tools.has(b.tool_use_id))
-      show(tools.get(b.tool_use_id), typeof b.content === 'string' ? [{ type: 'text', text: b.content }] : b.content || []);
+    else if (b.type === 'tool_use') onTool(b, d);
+    else if (b.type === 'tool_result' && tools.has(b.tool_use_id)) {
+      const t = tools.get(b.tool_use_id), secs = (Date.parse(d.timestamp) - t.at) / 1000;
+      $('verdict').className = 'body' + (b.is_error ? ' ko' : '');
+      $('verdict').textContent = (b.is_error ? '✗ ÉCHEC' : '✓ RÉUSSIE') + '\n' + short(t.name) + (secs >= 0 ? ' · ' + secs.toFixed(1) + ' s' : '');
+      show(t, typeof b.content === 'string' ? [{ type: 'text', text: b.content }] : b.content || []);
+    }
   }
   const u = m.usage;
   if (u && m.id) {
@@ -143,6 +189,7 @@ function draw(t) {
   const max = Math.max(1, ...counts.values());
   if (still) t = 0;
   heat *= .97;
+  if (shown === 'think') heat = Math.max(heat, .25 + .2 * Math.sin(t / 500)); // le noyau respire pendant la réflexion
   g.font = `${10 * dpr}px ui-monospace,Menlo,monospace`;
   names.forEach((name, k) => {
     const a = k * 2.4 + t * .00005, // angle d'or : les rayons se répartissent quel que soit leur nombre
@@ -156,7 +203,7 @@ function draw(t) {
       g.fillStyle = rnd(j + k) < hot ? '#fff' : '#d97757';
       g.fillRect(w / 2 + cos * u * len - sin * side, h / 2 + sin * u * len + cos * side, 1.6 * dpr, 1.6 * dpr);
     }
-    if (name) {
+    if (name && c.clientHeight > 160) {
       g.globalAlpha = .5 + hot * .5;
       g.fillStyle = hot > .1 ? '#fff' : '#8a807a';
       g.textAlign = cos > .2 ? 'left' : cos < -.2 ? 'right' : 'center';
@@ -169,11 +216,21 @@ function draw(t) {
 }
 
 function frame(t) {
-  if (codeQueue) { // effet machine à écrire, qui accélère quand la file est longue
-    const n = Math.max(2, codeQueue.length >> 5), code = $('code');
-    code.textContent = (code.textContent + codeQueue.slice(0, n)).slice(-6000);
-    codeQueue = codeQueue.slice(n);
+  const q = codeQueue[0];
+  if (q) { // effet machine à écrire, qui accélère quand la file est longue
+    const code = $('code');
+    if (!q.el) {
+      code.append(q.el = Object.assign(document.createElement('span'), { className: q.cls }));
+      while (code.childElementCount > 80) code.firstChild.remove();
+    }
+    const n = Math.max(2, codeQueue.reduce((sum, x) => sum + x.text.length, 0) >> 5);
+    q.el.textContent = (q.el.textContent + q.text.slice(0, n)).slice(-8000);
+    if (!(q.text = q.text.slice(n))) codeQueue.shift();
     code.scrollTop = code.scrollHeight;
+  }
+  if (want !== shown) { // au plus une bascule par image : une rafale d'événements ne garde que la dernière
+    const m = shown = want, apply = () => { $('main').dataset.mode = m; $('mode').textContent = MODES[m]; };
+    still || !document.startViewTransition ? apply() : document.startViewTransition(apply);
   }
   draw(t);
   requestAnimationFrame(frame);
@@ -184,6 +241,8 @@ setInterval(() => {
   $('spark').textContent = buckets.map(v => '▁▂▃▄▅▆▇█'[Math.min(7, v)]).join('');
   buckets.push(0); buckets.shift();
 }, 1000);
+
+for (const b of document.querySelectorAll('.swap')) b.onclick = () => $('main').classList.toggle('showLog');
 
 const es = new EventSource('/events');
 const state = (on, txt) => { $('state').className = on ? 'on' : ''; $('state').textContent = '● ' + txt; };
